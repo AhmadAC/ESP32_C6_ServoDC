@@ -1,0 +1,160 @@
+Notes:
+Ported to the Waveshare ESP32-C6-LCD-1.47 (ESP32-C6FH4, 4MB flash, 1.47" ST7789 LCD, TF slot).
+Reprogram servo channels, DC motor driver channels, joystick pins, and BLE name via the HTML BLE app.
+ESP-NOW Watch Link is active concurrently on Wi-Fi channel 1 with hardware coexistence.
+The LCD shows a live status screen; the TF card backs up / restores the whole configuration.
+
+================================================================================
+     ESP32-C6-LCD-1.47 MULTI-SERVO, DC MOTOR & HARDWARE PINOUT SPECIFICATION
+================================================================================
+
+1. ESP32-C6-LCD-1.47 PIN AVAILABILITY & BOARD RESTRICTIONS:
+--------------------------------------------------------------------------------
+FREE GPIO (usable):   GPIO 0, 1, 2, 3, 10, 11, 18, 19, 20, 23
+                      (check which of them your board's pin headers expose)
+ADC1 Analog Pins:     GPIO 0, 1, 2, 3   (the only free pins with an ADC)
+Used by the board:    GPIO 4   : TF card chip select
+                      GPIO 5   : TF card MISO
+                      GPIO 6   : LCD MOSI + TF card MOSI   (shared SPI2 bus)
+                      GPIO 7   : LCD SCLK + TF card SCLK   (shared SPI2 bus)
+                      GPIO 8   : Strapping pin + on-board WS2812 RGB LED
+                      GPIO 9   : Strapping pin / BOOT button
+                      GPIO 12, 13 : Native USB D- / D+ (serial console + flashing)
+                      GPIO 14  : LCD chip select
+                      GPIO 15  : LCD data/command (also a strapping pin)
+                      GPIO 16, 17 : UART0 TX / RX
+                      GPIO 21  : LCD reset
+                      GPIO 22  : LCD backlight
+                      GPIO 24..30 : Internal SPI flash
+PWM channels:         The ESP32-C6 has only 6 LEDC channels in total (S3: 8).
+                      Each servo uses 1, each DC motor uses 1 (3pin / dirpwm) or 2 (2pin).
+Default servo:        Slot 0 "MainClaw" on GPIO 10.
+Free pins in total:   10 - the default servo, a 2-pin motor (e.g. GPIO 11 + 18) and a
+                      full joystick (VRX 0, VRY 1, SW 2, K1 3, K2 19, K3 20, K4 23) use all of them.
+
+
+2. DC MOTOR DRIVER WIRING & HARDWARE MODES:
+--------------------------------------------------------------------------------
+PWM Frequency:        20 kHz LEDC PWM (silent motor operation, no audio coil whine)
+Channel Capacity:     Up to 6 independent DC motor drivers
+Default Hardware:     none stored; the web app proposes IN1 on GPIO 11, IN2 on GPIO 18
+Supported Modes:
+  Mode "2pin"   : Dual PWM (IN1 + IN2)
+                  Suitable for: DRV8833, MX1508, L9110S, BTS7960, L298N (ENA jumpered)
+                  Wiring: IN1 -> PWM GPIO, IN2 -> PWM GPIO
+                  Forward: IN1=PWM, IN2=0 | Reverse: IN1=0, IN2=PWM | Stop: IN1=0, IN2=0
+
+  Mode "3pin"   : Direction inputs + PWM Speed Enable (IN1 + IN2 + PWM)
+                  Suitable for: L298N (ENA/ENB pin), TB6612FNG
+                  Wiring: IN1 -> Digital GPIO, IN2 -> Digital GPIO, PWM -> LEDC PWM GPIO
+                  Forward: IN1=1, IN2=0, PWM=speed | Reverse: IN1=0, IN2=1, PWM=speed
+
+  Mode "dirpwm" : Direction level + PWM Speed (DIR + PWM)
+                  Suitable for: Cytron MD10C, MD13S, Pololu high-power drivers
+                  Wiring: IN1 (DIR) -> Digital GPIO, PWM -> LEDC PWM GPIO
+                  Forward: DIR=0, PWM=speed | Reverse: DIR=1, PWM=speed | Stop: PWM=0
+
+
+3. SERVO MOTOR WIRING & CHANNELS:
+--------------------------------------------------------------------------------
+PWM Frequency:        50 Hz LEDC Hardware PWM (LEDC Timer 0)
+Pulse Range:          500 us (0 deg) to 2500 us (180 deg)
+Capacity:             Up to 6 PWM outputs in total, shared by servos and motors (6 LEDC channels)
+Default Servo:        Slot 0: "MainClaw" on GPIO 10 (Center group)
+Supported Types:
+  - Standard Positional Servos (0 to 180 deg)
+  - Continuous Rotation 360 Servos ("c~" name prefix, 90 = STOP, 0..180 = SPEED)
+Grouping & Trim:      Side 'C' (Center), 'L' (Left), 'R' (Right)
+                      Mechanical trim offset: -45 to +45 deg per servo slot
+
+
+4. ESP-NOW WATCH LINK (ESPWATCH / SMARTWATCH SERVO APP):
+--------------------------------------------------------------------------------
+Wi-Fi Channel:        Channel 1 (SoftAP beacon + ESP-NOW coexistence)
+Protocol:             Packet Header: 'W','S' (Binary packet)
+                      Types: 1 = DISCOVER, 2 = CMD, 3 = STATUS, 4 = MOTOR
+                      Flags: 0x01 = CMD_ANGLE_VALID, 0x01 = STATUS_GPIO_REJECTED
+                             MOTOR: angle = speed 0..100, flags 0x01 = FWD, 0x02 = REV, none = stop
+Operation:            The watch broadcasts discovery on channel 1.
+                      The ESP32 adopts the peer address and unicasts status back.
+                      The watch transmits angle/pin commands (~10 Hz).
+                      CMD with gpio = 0 (watch "AUTO") leaves the servo pins alone.
+                      MOTOR drives the first configured DC motor slot (mtr_add); it stops by itself
+                      if no MOTOR packet arrives for 600 ms, and pauses 120 ms when reversing.
+                      STATUS reports the real Wi-Fi channel; the watch follows it.
+                      If the watch requests a pin already in use by an active servo
+                      (such as GPIO 10), it automatically controls that servo.
+
+
+5. PS2 JOYSTICK & BUTTON BREAKOUT WIRING:
+--------------------------------------------------------------------------------
+Function              Suggested (web app preset)  Requirements
+VRX (X-Axis)          GPIO 0                      Must use ADC1 (GPIO 0-3 on this board)
+VRY (Y-Axis)          GPIO 1                      Must use ADC1 (GPIO 0-3 on this board)
+SW (Stick Button)     GPIO 2                      Digital Input (Internal Pull-Up)
+K1 (Key 1)            GPIO 3                      Digital Input (Internal Pull-Up)
+K2 (Key 2)            GPIO 19                     Digital Input (Internal Pull-Up)
+K3 (Key 3)            GPIO 20                     Digital Input (Internal Pull-Up)
+K4 (Key 4)            GPIO 23                     Digital Input (Internal Pull-Up)
+(All pins are configurable; the joystick is off until you map pins.)
+
+Axis Control Targets:
+  - Mouse Pointer (X/Y movement)
+  - Scroll Wheel (Vertical / Horizontal)
+  - Servo Motor Integration (drive servo slot 0-7)
+  - DC Motor Direct Drive (drive motor speed slot 0-5 from -100% to +100%)
+
+
+6. COMPLETE TEXT COMMAND REFERENCE (BLE UART, REPL & SERIAL CONSOLE):
+--------------------------------------------------------------------------------
+DC Motor Driver Management:
+  getmotors                                     : Query all active DC motor drivers
+  mtr_add <mode> <in1> <in2> <pwm> <inv> <name> : Create a motor slot (mode: 2pin|3pin|dirpwm)
+  mtr_cfg <id> <mode> <in1> <in2> <pwm> <inv> <name> : Update motor pins and mode
+  mtr_name <id> <name>                          : Rename motor slot (persists to flash)
+  mtr_del <id>                                  : Remove motor and release GPIO pins
+  mtr <id> <-100..100>                          : Set motor speed (neg=REV, 0=STOP, pos=FWD)
+  mtr_stop                                      : Immediately stop all DC motors
+
+Servo Motor Management:
+  getservos                                     : Query all active servo configurations
+  srv_add <gpio> <C|L|R> <min> <max> <inv> <name> : Add servo slot
+  srv_del <id>                                 : Remove servo slot and release GPIO pin
+  srv_cfg <id> <gpio> <C|L|R> <min> <max> <trim> <inv> <name> : Update servo configuration
+  srv <id> <angle>                             : Set servo angle (or speed for continuous)
+  srv_side <L|R|C> <angle>                     : Set angle for side group
+  srv_trim <id> <trim>                         : Set individual trim (-45 to +45)
+  side_trim_nudge <L|R> <delta>                : Nudge side trim offset
+  srv_cal_save                                 : Immediately commit all trims and configs to NVS
+  srv_reset                                    : Reset servos to single default slot
+
+Master Motion & Retract:
+  <0-180>                                      : Set master angle for all positional servos
+  nudge <+/-deg>                               : Increment/decrement all positional servos
+  autoretract <on|off|toggle>                  : Toggle auto-retract to 0 deg when stick rests
+  status                                       : Output operational status and links
+
+Hardware Pin & Subsystem Remapping:
+  getpins                                      : Query safe, ADC, and blocked GPIO list
+  gethw                                        : Query current joystick pin mapping
+  setpins joy <vrx> <vry> <sw> <k1> <k2> <k3> <k4> : Remap joystick & button pins (-1 = unused)
+  joycfg en=<0|1> invx=<0|1> invy=<0|1> swap=<0|1> bl=<0|1> out=<0|1|2> dz=<pct> spd=<1-30>
+  joyaxis x|y <mouse_x|mouse_y|wheel_v|wheel_h|servo:N|motor:N|none>
+  joyact sw|k1|k2|k3|k4 <ACTION|cmd:COMMAND>   : Map button click to mouse action or command
+  joycal                                       : Re-center joystick ADC reference
+
+TF Card (micro-SD):
+  sd                                           : Show whether a card is mounted, its name and size
+  sd_save                                      : Back up servos, motors, joystick and BLE name to the card
+                                                 (C6SERVO.BIN, C6MOTOR.BIN, C6JOY.BIN, C6NAME.TXT in the card root)
+  sd_load                                      : Restore those files into flash and reboot
+
+Bluetooth & System:
+  getname                                      : Query active BLE advertising name
+  setname <name>                               : Rename BLE device immediately (1-24 ASCII chars)
+  clearbonds                                   : Delete all stored Bluetooth bonding keys
+  help                                         : Print command summary
+  bootloader                                   : Not supported on the C6 - idf.py flash resets it automatically,
+                                                 or hold BOOT and tap RESET
+  reboot                                       : Save configuration to NVS and restart ESP32-C6
+================================================================================

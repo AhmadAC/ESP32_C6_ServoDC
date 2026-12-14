@@ -1,0 +1,82 @@
+name: Build ESP32-C6-LCD-1.47 Servo DC Firmware
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Compile ESP-IDF Firmware
+    runs-on: ubuntu-latest
+    container: espressif/idf:release-v5.3
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Build Firmware
+        shell: bash
+        run: |
+          # 1. Load ESP-IDF environment variables
+          . /opt/esp/idf/export.sh
+
+          # 2. Fix git safe directory warning inside container
+          git config --global --add safe.directory "*"
+
+          # 3. Create clean output directory for compiled binaries
+          OUTPUT_DIR="$(pwd)/build_out"
+          mkdir -p "${OUTPUT_DIR}"
+
+          echo "=================================================="
+          echo "Building ESP32-C6-LCD-1.47 Servo & DC Motor Controller"
+          echo "=================================================="
+
+          # 4. Set target to ESP32-C6
+          idf.py set-target esp32c6
+
+          # 5. Build project from root
+          idf.py build
+
+          # 6. Copy bootloader and partition table
+          cp "build/bootloader/bootloader.bin" "${OUTPUT_DIR}/" 2>/dev/null || true
+          cp "build/partition_table/partition-table.bin" "${OUTPUT_DIR}/partition-table.bin" 2>/dev/null || true
+          cp "build/partition_table/partition-table.bin" "${OUTPUT_DIR}/partitions.bin" 2>/dev/null || true
+
+          # 7. Locate and copy the compiled app binary
+          app_bin=$(find build -maxdepth 1 -name "*.bin" ! -name "bootloader.bin" ! -name "partition-table.bin" ! -name "partitions.bin" -exec basename {} \;)
+
+          if [ -z "$app_bin" ]; then
+              app_bin="esp32c6_lcd_servo_motor_controller.bin"
+          fi
+
+          cp "build/${app_bin}" "${OUTPUT_DIR}/" 2>/dev/null || true
+
+          # 8. Generate WebSerial flasher manifest.json
+          echo "Generating Web Flasher manifest.json..."
+          cat <<EOF > "${OUTPUT_DIR}/manifest.json"
+          {
+            "name": "ESP32-C6-LCD-1.47 Servo & DC Motor Controller",
+            "version": "1.0.0",
+            "builds": [
+              {
+                "chipFamily": "ESP32-C6",
+                "parts": [
+                  { "path": "bootloader.bin", "offset": 0 },
+                  { "path": "partitions.bin", "offset": 32768 },
+                  { "path": "${app_bin}", "offset": 65536 }
+                ]
+              }
+            ]
+          }
+          EOF
+
+      - name: Upload Firmware Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32_c6_lcd_servo_dc_binaries
+          path: build_out/

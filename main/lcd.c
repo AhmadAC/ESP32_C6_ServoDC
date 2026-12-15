@@ -8,6 +8,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_lcd_panel_io.h"
@@ -16,11 +17,13 @@
 #include "ble_link.h"
 #include "board.h"
 #include "espnow_servo.h"
+#include "gpio_map.h"
 #include "joystick.h"
 #include "lcd_font.h"
 #include "motor.h"
 #include "sdcard.h"
 #include "servo.h"
+#include "store.h"
 #include "hid_mouse.h"
 
 static const char *TAG = "LCD";
@@ -36,6 +39,14 @@ static uint8_t *s_rowbuf = NULL;          // one text row: 172 x 16 pixels RGB56
 static bool s_ok = false;
 static uint32_t s_tx_fail = 0;            // failed / timed-out pixel transfers since boot
 static int s_bl_level = -1;               // last raw level written to the backlight pin
+static bool s_on = true;                  // panel awake (false = display off + sleep mode + backlight off)
+static int s_bright = 100;                // backlight brightness 0..100 % (persisted)
+static int s_bl_ch = -1;                  // LEDC channel while the backlight is dimmed with PWM, else -1
+static const char *s_bl_mode = "gpio";    // "gpio" (0 / 100 %), "pwm" (dimmed) or "fallback" (PWM unavailable, on/off only)
+#define BL_LEDC_MODE   LEDC_LOW_SPEED_MODE
+#define BL_LEDC_TIMER  LEDC_TIMER_2       // servo = timer 0, DC motors = timer 1
+#define BL_LEDC_RES    LEDC_TIMER_10_BIT
+#define BL_LEDC_FREQ   5000
 #define LCD_PCLK_HZ (20 * 1000 * 1000)    // 20 MHz: plenty for text rows, far more forgiving than 40 MHz
 
 static char s_txt[LCD_ROWS][LCD_COLS + 1];
@@ -63,6 +74,80 @@ static void backlight_raw(int level)
 {
     s_bl_level = level ? 1 : 0;
     gpio_set_level((gpio_num_t)BOARD_LCD_BL, s_bl_level);
+}
+
+// Hand the pin back to plain GPIO control and give the LEDC channel back to the servos / motors.
+static void bl_release_pwm(void)
+{
+    if (s_bl_ch < 0) return;
+    ledc_stop(BL_LEDC_MODE, (ledc_channel_t)s_bl_ch, 0);
+    gpiomap_free_ledc(s_bl_ch);
+    s_bl_ch = -1;
+    out_pin(BOARD_LCD_BL, BOARD_LCD_BL_OFF_LEVEL);
+    s_bl_level = BOARD_LCD_BL_OFF_LEVEL;
+}
+
+// Make the backlight match s_on / s_bright. 0 % and 100 % use the plain GPIO (no PWM channel needed);
+// anything in between takes one of the six LEDC channels until it is set back to 0 or 100.
+static bool bl_apply(void)
+{
+    if (!s_ok) return false;
+    if (!s_on || s_bright <= 0) {
+        bl_release_pwm();
+        backlight_raw(BOARD_LCD_BL_OFF_LEVEL);
+        s_bl_mode = "gpio";
+        return true;
+    }
+    if (s_bright >= 100) {
+        bl_release_pwm();
+        backlight_raw(BOARD_LCD_BL_ON_LEVEL);
+        s_bl_mode = "gpio";
+        return true;
+    }
+    if (s_bl_ch < 0) {
+        int ch = gpiomap_alloc_ledc();
+        if (ch < 0) {
+            ESP_LOGW(TAG, "no free PWM channel for dimming - backlight is on/off only");
+            backlight_raw(s_bright >= 50 ? BOARD_LCD_BL_ON_LEVEL : BOARD_LCD_BL_OFF_LEVEL);
+            s_bl_mode = "fallback";
+            return false;
+        }
+        static bool timer_ready = false;
+        if (!timer_ready) {
+            ledc_timer_config_t t;
+            memset(&t, 0, sizeof(t));
+            t.speed_mode = BL_LEDC_MODE;
+            t.duty_resolution = BL_LEDC_RES;
+            t.timer_num = BL_LEDC_TIMER;
+            t.freq_hz = BL_LEDC_FREQ;
+            t.clk_cfg = LEDC_AUTO_CLK;
+            timer_ready = ledc_timer_config(&t) == ESP_OK;
+        }
+        ledc_channel_config_t cc;
+        memset(&cc, 0, sizeof(cc));
+        cc.gpio_num = BOARD_LCD_BL;
+        cc.speed_mode = BL_LEDC_MODE;
+        cc.channel = (ledc_channel_t)ch;
+        cc.intr_type = LEDC_INTR_DISABLE;
+        cc.timer_sel = BL_LEDC_TIMER;
+        cc.duty = 0;
+        if (!timer_ready || ledc_channel_config(&cc) != ESP_OK) {
+            gpiomap_free_ledc(ch);
+            ESP_LOGW(TAG, "backlight PWM setup failed - on/off only");
+            backlight_raw(s_bright >= 50 ? BOARD_LCD_BL_ON_LEVEL : BOARD_LCD_BL_OFF_LEVEL);
+            s_bl_mode = "fallback";
+            return false;
+        }
+        s_bl_ch = ch;
+    }
+    uint32_t full = (1u << 10) - 1;
+    uint32_t d = (full * (uint32_t)s_bright) / 100u;
+    if (!BOARD_LCD_BL_ON_LEVEL) d = full - d;
+    ledc_set_duty(BL_LEDC_MODE, (ledc_channel_t)s_bl_ch, d);
+    ledc_update_duty(BL_LEDC_MODE, (ledc_channel_t)s_bl_ch);
+    s_bl_level = 1;
+    s_bl_mode = "pwm";
+    return true;
 }
 
 static void cmd(uint8_t c, const uint8_t *data, size_t len)
@@ -134,7 +219,7 @@ void lcd_print(int row, uint16_t fg, uint16_t bg, const char *fmt, ...)
         strcpy(s_txt[row], tmp);
         s_fg[row] = fg;
         s_bg[row] = bg;
-        draw_row(row, tmp, fg, bg);
+        if (s_on) draw_row(row, tmp, fg, bg);     // while the panel sleeps only the cache is updated
     }
     xSemaphoreGive(s_lock);
 }
@@ -235,8 +320,16 @@ void lcd_init(void)
     panel_power_up();
     s_ok = true;
 
-    // Proof of life: backlight on and a quick red / green / blue flash, then the text screen.
-    backlight_raw(BOARD_LCD_BL_ON_LEVEL);
+    // Stored brightness (0..100 %), then a quick red / green / blue flash as proof of life.
+    {
+        char v[8] = {0};
+        if (store_get_str("lcdbl", v, sizeof(v)) && v[0]) {
+            int b = atoi(v);
+            s_bright = b < 0 ? 0 : (b > 100 ? 100 : b);
+        }
+    }
+    s_on = true;
+    bl_apply();
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const uint16_t flash[3] = {LCD_RED, LCD_GREEN, LCD_BLUE};
     for (int i = 0; i < 3; i++) {
@@ -253,10 +346,49 @@ void lcd_init(void)
              LCD_PCLK_HZ / 1000000, (unsigned)s_tx_fail);
 }
 
+// ---- display settings (serial / BLE commands "lcd on|off|bl N") ---------------------------------------
+bool lcd_set_brightness(int pct)
+{
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    s_bright = pct;
+    char v[8];
+    snprintf(v, sizeof(v), "%d", pct);
+    store_set_str("lcdbl", v);
+    return bl_apply();
+}
+
+int lcd_get_brightness(void) { return s_bright; }
+const char *lcd_backlight_mode(void) { return s_bl_mode; }
+bool lcd_is_on(void) { return s_on; }
+
+void lcd_set_power(bool on)
+{
+    if (!s_ok || on == s_on) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (on) {
+        cmd(0x11, NULL, 0);                     // sleep out
+        vTaskDelay(pdMS_TO_TICKS(120));
+        cmd(0x29, NULL, 0);                     // display on
+        vTaskDelay(pdMS_TO_TICKS(20));
+        s_on = true;
+        redraw_all_locked();                    // catch up with everything printed while it slept
+    } else {
+        s_on = false;
+        bl_apply();                             // backlight first, so nothing visible happens
+        cmd(0x28, NULL, 0);                     // display off
+        cmd(0x10, NULL, 0);                     // sleep in (lowest panel power)
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    xSemaphoreGive(s_lock);
+    bl_apply();
+}
+
 // ---- diagnostics (serial / BLE command "lcd ...") -------------------------------------------------
 void lcd_backlight_raw(int level)
 {
     if (!s_ok) return;
+    bl_release_pwm();
     backlight_raw(level);
 }
 
@@ -265,15 +397,17 @@ void lcd_reinit(void)
     if (!s_ok) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     panel_power_up();
+    s_on = true;
     redraw_all_locked();
     xSemaphoreGive(s_lock);
-    backlight_raw(BOARD_LCD_BL_ON_LEVEL);
+    bl_apply();
 }
 
 void lcd_selftest(void)
 {
     if (!s_ok) return;
-    backlight_raw(BOARD_LCD_BL_ON_LEVEL);
+    lcd_set_power(true);
+    lcd_backlight_raw(BOARD_LCD_BL_ON_LEVEL);
     const uint16_t cols[5] = {LCD_RED, LCD_GREEN, LCD_BLUE, LCD_WHITE, LCD_BLACK};
     for (int i = 0; i < 5; i++) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -284,12 +418,14 @@ void lcd_selftest(void)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     redraw_all_locked();
     xSemaphoreGive(s_lock);
+    bl_apply();
 }
 
 void lcd_info(char *out, size_t n)
 {
-    snprintf(out, n, "init=%s bl_pin=%d bl_level=%d tx_errors=%u pclk=%dMHz", s_ok ? "ok" : "FAILED", BOARD_LCD_BL,
-             s_bl_level, (unsigned)s_tx_fail, LCD_PCLK_HZ / 1000000);
+    snprintf(out, n, "init=%s power=%s brightness=%d%% bl_pin=%d bl_mode=%s pwm_ch=%d tx_errors=%u pclk=%dMHz",
+             s_ok ? "ok" : "FAILED", s_on ? "on" : "off", s_bright, BOARD_LCD_BL, s_bl_mode, s_bl_ch,
+             (unsigned)s_tx_fail, LCD_PCLK_HZ / 1000000);
 }
 
 // ---- status screen --------------------------------------------------------------------------------

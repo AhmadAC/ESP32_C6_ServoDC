@@ -1,12 +1,24 @@
-Changed files only - copy over the same paths, then: idf.py build flash
-(also host the updated Servo/ web app files)
+BACKLIGHT FIX (latest)
+  Why only 0% worked: the ESP32 in your log is running an OLDER firmware build (it answers "lcd bl 0|1 (raw level of
+  the backlight pin)", has no "lcd on|off" and no "getlcd"). That build can only switch the pin fully on/off, so 0
+  (and 1) were accepted and every other value was rejected. The source already had percent dimming - the board just
+  never got that build. NOTE: firmware/*.bin in the zip is also an old build; build with idf.py / CI and flash again.
+  Firmware: lcd.c lcd.h cmd.c  - lcd bl N now reports success/failure honestly ("OK:backlight 25% (pwm)" or
+            "ERR:no free PWM channel..."), getlcd -> LCDSET:on=1,bl=25,mode=pwm, lcd info shows bl_mode / pwm_ch.
+  Web app:  display.js ble.js    - detects old firmware, falls back to on/off, shows a clear note, no more toast +
+            full resync on every LCD error (that was the "Sync: Updated..." spam in the log).
 
-LCD (earlier fix, included again so this zip is complete):
-  main/lcd.c, lcd.h, board.c, board.h, cmd.c   -> "lcd info | lcd test | lcd bl 0|1 | lcd reinit"
+Changed files only - copy over the same paths, then: idf.py build flash (and host the updated Servo/ files)
 
-More usable GPIO pins:
-  GPIO 8, 9, 16, 17 are now offered (16/17: UART0 console disabled, USB is the console; BOARD_UART0_CONSOLE in board.h)
-  GPIO 4, 5 are offered after sending  "sd off"  (then reboot). "sd on" gives them back to the TF slot.
-  main/gpio_map.c, sdcard.c, sdcard.h, board.c, board.h, cmd.c, main.cpp
-  Servo/pins.js, Servo/hardware.js, info.txt
-Still blocked (wired on the board): 6, 7, 14, 15, 21, 22 = LCD; 12, 13 = USB; 24-30 = flash.
+DISPLAY CONTROL (new)
+  REPL / BLE commands:
+    lcd off            display off + panel sleep + backlight off
+    lcd on             wake the display
+    lcd bl 0..100      backlight in percent (saved, applied at every boot)
+    lcd bl             show current setting      getlcd   same, machine readable (LCDSET:on=1,bl=80)
+    lcd info | lcd test | lcd blraw 0|1 | lcd reinit   (diagnostics; blraw = raw pin level)
+  Web app: new "Display" button in the header -> on/off, slider 0-100 %, quick buttons.
+  Files: main/lcd.c lcd.h cmd.c ; Servo/display.js (new) Index.html ble.js
+
+PINS (from before): GPIO 8,9,16,17 offered; GPIO 4,5 after "sd off" + reboot.
+  main/gpio_map.c sdcard.c sdcard.h board.c board.h main.cpp ; Servo/pins.js hardware.js ; info.txt

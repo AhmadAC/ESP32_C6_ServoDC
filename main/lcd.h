@@ -2,6 +2,7 @@
 // 1.47" ST7789 LCD (172 x 320, portrait) used as a live status screen.
 // Text only: 21 columns x 20 rows (8x16 font), drawn one row at a time so no frame buffer is needed.
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,7 +31,14 @@ void lcd_init(void);
 void lcd_print(int row, uint16_t fg, uint16_t bg, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 void lcd_clear(void);
 
-// Diagnostics, reachable from the serial console / BLE UART as "lcd info|test|bl 0|1|reinit".
+// Display settings, reachable from the serial console / BLE UART / web app as "lcd on|off|bl 0..100".
+void lcd_set_power(bool on);                // off = display off + panel sleep + backlight off (RAM is kept)
+bool lcd_is_on(void);
+bool lcd_set_brightness(int pct);           // 0..100 %, stored in flash, applied at every boot; false = PWM unavailable (on/off only)
+int lcd_get_brightness(void);
+const char *lcd_backlight_mode(void);       // "gpio" (0 / 100 %), "pwm" (dimmed) or "fallback" (PWM failed)
+
+// Diagnostics, reachable from the serial console / BLE UART as "lcd info|test|blraw 0|1|reinit".
 void lcd_selftest(void);                    // red, green, blue, white, black full-screen fills, then the text screen
 void lcd_backlight_raw(int level);          // drive the backlight pin directly (0 / 1) to check its polarity
 void lcd_reinit(void);                      // hardware reset + full panel re-initialisation

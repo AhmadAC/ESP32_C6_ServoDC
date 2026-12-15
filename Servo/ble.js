@@ -279,6 +279,9 @@ function onConnectedSuccess(name) {
     setTimeout(() => sendCommand("gethw"), 950);
     setTimeout(() => sendCommand("getjoy"), 1200);
     setTimeout(() => sendCommand("getname"), 1450);
+    // Re-probe the firmware on every connect (it may have been reflashed); old firmware answers with an error that display.js recognises.
+    if (typeof lcdLegacy !== "undefined") { lcdLegacy = false; lcdLegacyNotified = false; }
+    setTimeout(() => sendCommand("getlcd"), 1700);
   }, 600);
 }
 
@@ -696,13 +699,14 @@ function handleIncomingBleData(rawText, sourceTag = "BLE", rawOrig = null) {
     const quietPrefixes = [
       "STATUS:", "SRV:", "SRVDONE", "MTR:", "MTRDONE",
       "HWPINS:", "BLENAME:", "PINS:", "PINBAD:", "PINNOTE:",
-      "PINSDONE", "JOYCFG:", "JOYACT:", "JOYDONE"
+      "PINSDONE", "JOYCFG:", "JOYACT:", "JOYDONE", "LCDSET:"
     ];
     if (!quietPrefixes.some(pfx => text.startsWith(pfx))) {
       appendLog(sourceTag, text);
     }
 
     if (text.startsWith("ERR:")) {
+      if (typeof handleLcdError === "function" && handleLcdError(text)) return;
       showToast(text.substring(4).trim() || "ESP32 rejected a command", "error");
       clearTimeout(window.__errResyncTimer);
       window.__errResyncTimer = setTimeout(() => {
@@ -717,6 +721,11 @@ function handleIncomingBleData(rawText, sourceTag = "BLE", rawOrig = null) {
 
     if (text.startsWith("PINS:") || text.startsWith("PINBAD:") || text.startsWith("PINNOTE:") || text.startsWith("PINSDONE")) {
       if (typeof handlePinsTelemetry === "function") handlePinsTelemetry(text);
+      return;
+    }
+
+    if (text.startsWith("LCDSET:")) {
+      if (typeof applyLcdSettings === "function") applyLcdSettings(text);
       return;
     }
 

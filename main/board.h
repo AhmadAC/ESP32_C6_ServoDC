@@ -21,6 +21,8 @@ extern "C" {
 #define BOARD_LCD_DC     15
 #define BOARD_LCD_RST    21
 #define BOARD_LCD_BL     22
+#define BOARD_LCD_BL_ON_LEVEL  1    // raw GPIO level that lights the backlight ("lcd bl 0|1" tests the polarity)
+#define BOARD_LCD_BL_OFF_LEVEL 0
 
 // TF card
 #define BOARD_SD_CS      4
@@ -28,6 +30,10 @@ extern "C" {
 // Other on-board parts (kept free of the servo / motor / joystick pin map)
 #define BOARD_PIN_RGB    8      // WS2812 RGB LED
 #define BOARD_PIN_BOOT   9      // BOOT button
+
+// 1 = the serial console also listens on UART0 (GPIO 16/17). The USB-C port is the console on this board and
+// nothing is wired to GPIO 16/17, so they are left FREE for servos / motors / joystick (set to 1 to get UART0 back).
+#define BOARD_UART0_CONSOLE 0
 
 // Create the shared SPI bus once (safe to call several times).
 esp_err_t board_spi_init(void);

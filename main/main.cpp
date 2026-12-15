@@ -42,7 +42,9 @@ static void console_print_str(const char *str)
     if (len == 0) return;
 
     if (s_con_lock) xSemaphoreTake(s_con_lock, portMAX_DELAY);
+#if BOARD_UART0_CONSOLE
     uart_write_bytes(UART_NUM_0, str, len);
+#endif
     if (s_usj_ok && usb_serial_jtag_is_connected()) {
         usb_serial_jtag_write_bytes(str, len, pdMS_TO_TICKS(10));
     }
@@ -66,6 +68,7 @@ static void console_task(void *arg)
 {
     (void)arg;
 
+#if BOARD_UART0_CONSOLE
     uart_config_t uart_cfg = {};
     uart_cfg.baud_rate = 115200;
     uart_cfg.data_bits = UART_DATA_8_BITS;
@@ -78,6 +81,7 @@ static void console_task(void *arg)
     uart_driver_install(UART_NUM_0, 1024, 1024, 0, NULL, 0);
     // Keep unconnected UART0 RX (GPIO 17 on the ESP32-C6) pulled high so floating noise cannot flood the REPL.
     gpio_pullup_en(GPIO_NUM_17);
+#endif
 
     usb_serial_jtag_driver_config_t usbjtag_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usbjtag_cfg.tx_buffer_size = 2048;
@@ -114,9 +118,12 @@ static void console_task(void *arg)
 
             if (s_usj_ok && usb_serial_jtag_read_bytes(&ch, 1, 0) > 0) {
                 has_char = true;
-            } else if (uart_read_bytes(UART_NUM_0, &ch, 1, 0) > 0) {
+            }
+#if BOARD_UART0_CONSOLE
+            else if (uart_read_bytes(UART_NUM_0, &ch, 1, 0) > 0) {
                 has_char = true;
             }
+#endif
 
             if (!has_char) break;
             burst++;

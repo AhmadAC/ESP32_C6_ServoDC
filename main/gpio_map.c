@@ -1,4 +1,6 @@
 #include "gpio_map.h"
+#include "board.h"
+#include "sdcard.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -21,16 +23,14 @@ typedef struct {
 } bad_range_t;
 
 static const bad_range_t BAD_RANGES[] = {
-    {4, 4, "TF card chip select (on-board SD slot)"},
-    {5, 5, "TF card MISO (on-board SD slot)"},
-    {6, 6, "LCD MOSI + TF card MOSI (shared SPI)"},
-    {7, 7, "LCD SCLK + TF card SCLK (shared SPI)"},
-    {8, 8, "strapping pin + on-board WS2812 RGB LED"},
-    {9, 9, "strapping pin (BOOT button)"},
+    {6, 6, "LCD MOSI (on-board LCD)"},
+    {7, 7, "LCD SCLK (on-board LCD)"},
     {12, 13, "native USB D-/D+ (used for USB port)"},
     {14, 14, "LCD chip select"},
-    {15, 15, "LCD data/command + strapping pin"},
+    {15, 15, "LCD data/command"},
+#if BOARD_UART0_CONSOLE
     {16, 17, "UART0 TX/RX (serial console)"},
+#endif
     {21, 21, "LCD reset"},
     {22, 22, "LCD backlight"},
     {24, 30, "internal SPI flash"},
@@ -46,6 +46,12 @@ static const note_t NOTES[] = {
     {1, "ADC1 capable (analog joystick axis)"},
     {2, "ADC1 capable (analog joystick axis)"},
     {3, "ADC1 capable (analog joystick axis)"},
+    {4, "ADC1 capable (TF slot is off)"},
+    {5, "ADC1 capable (TF slot is off)"},
+    {8, "strapping pin + RGB LED: LED reacts, keep it low at reset"},
+    {9, "BOOT button: do not hold low at reset"},
+    {16, "free UART0 pin (console is on USB)"},
+    {17, "free UART0 pin (console is on USB)"},
     {18, "digital only (no ADC)"},
     {19, "digital only (no ADC)"},
 };
@@ -74,6 +80,11 @@ const char *gpiomap_bad_reason(int pin)
             return BAD_RANGES[i].reason;
         }
     }
+    // GPIO 4 / 5 belong to the TF slot until it is switched off with "sd off" (+ reboot).
+    if ((pin == 4 || pin == 5) && sdcard_enabled()) {
+        return pin == 4 ? "TF card CS - send 'sd off' and reboot to free GPIO 4+5"
+                        : "TF card MISO - send 'sd off' and reboot to free GPIO 4+5";
+    }
     return NULL;
 }
 
@@ -84,7 +95,7 @@ bool gpiomap_is_safe(int pin)
 
 bool gpiomap_is_adc(int pin)
 {
-    // ESP32-C6: ADC1 channels 0..6 are GPIO0..GPIO6 (GPIO4-6 are used by the TF card / LCD).
+    // ESP32-C6: ADC1 channels 0..6 are GPIO0..GPIO6 (GPIO6 is the LCD; GPIO4/5 only once the TF slot is off).
     return gpiomap_is_safe(pin) && pin >= 0 && pin <= 6;
 }
 
@@ -217,16 +228,24 @@ void gpiomap_emit(gpm_emit_fn emit, void *ctx)
     }
     emit(ctx, line);
 
-    for (size_t i = 0; i < sizeof(BAD_RANGES) / sizeof(BAD_RANGES[0]); i++) {
-        if (BAD_RANGES[i].first == BAD_RANGES[i].last) {
-            snprintf(line, sizeof(line), "PINBAD:%d|%s", BAD_RANGES[i].first, BAD_RANGES[i].reason);
-        } else {
-            snprintf(line, sizeof(line), "PINBAD:%d-%d|%s", BAD_RANGES[i].first, BAD_RANGES[i].last,
-                     BAD_RANGES[i].reason);
+    // Blocked pins, consecutive pins with the same reason merged into one line.
+    for (int p = 0; p < GPM_PIN_COUNT;) {
+        const char *why = gpiomap_bad_reason(p);
+        if (!why) { p++; continue; }
+        int q = p;
+        while (q + 1 < GPM_PIN_COUNT) {
+            const char *w2 = gpiomap_bad_reason(q + 1);
+            if (!w2 || strcmp(w2, why) != 0) break;
+            q++;
         }
+        if (q == p) snprintf(line, sizeof(line), "PINBAD:%d|%s", p, why);
+        else snprintf(line, sizeof(line), "PINBAD:%d-%d|%s", p, q, why);
         emit(ctx, line);
+        p = q + 1;
     }
+    // Notes only for pins that are actually usable right now.
     for (size_t i = 0; i < sizeof(NOTES) / sizeof(NOTES[0]); i++) {
+        if (!gpiomap_is_safe(NOTES[i].pin)) continue;
         snprintf(line, sizeof(line), "PINNOTE:%d|%s", NOTES[i].pin, NOTES[i].note);
         emit(ctx, line);
     }

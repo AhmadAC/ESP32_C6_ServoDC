@@ -10,7 +10,8 @@ The LCD shows a live status screen; the TF card backs up / restores the whole co
 
 1. ESP32-C6-LCD-1.47 PIN AVAILABILITY & BOARD RESTRICTIONS:
 --------------------------------------------------------------------------------
-FREE GPIO (usable):   GPIO 0, 1, 2, 3, 10, 11, 18, 19, 20, 23
+FREE GPIO (usable):   GPIO 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 20, 23
+                      + GPIO 4, 5 after "sd off" + reboot (they are the TF-card CS / MISO)
                       (check which of them your board's pin headers expose)
 ADC1 Analog Pins:     GPIO 0, 1, 2, 3   (the only free pins with an ADC)
 Used by the board:    GPIO 4   : TF card chip select

@@ -20,6 +20,7 @@
 #include "gpio_map.h"
 #include "hid_mouse.h"
 #include "joystick.h"
+#include "lcd.h"
 #include "motor.h"
 #include "sdcard.h"
 #include "servo.h"
@@ -109,12 +110,38 @@ static void send_help(const rep_t *r)
     replyf(r, "HELP: srv_add GPIO SIDE MIN MAX INV NAME | srv_cfg ID GPIO SIDE MIN MAX TRIM INV NAME | srv_del ID");
     replyf(r, "HELP: mtr_add MODE IN1 IN2 PWM INV NAME | mtr_cfg ID MODE IN1 IN2 PWM INV NAME | mtr_name ID NAME");
     replyf(r, "HELP: mtr_del ID | mtr ID <-100..100> | mtr_stop | getmotors");
-    replyf(r, "HELP: getservos | getpins | gethw | getjoy | status | srv_cal_save | sd | sd_save | sd_load | reboot");
+    replyf(r, "HELP: getservos | getpins | gethw | getjoy | status | srv_cal_save | sd [on|off] | sd_save | sd_load | reboot");
     replyf(r, "HELP: setpins joy VRX VRY SW K1 K2 K3 K4 (-1 = unused) | joycfg key=val ... | joyaxis x|y TARGET");
     replyf(r, "HELP: joyact sw|k1..k4 ACTION | joycal | getname | setname NAME | clearbonds");
+    replyf(r, "HELP: lcd info | lcd test | lcd bl 0|1 | lcd reinit");
 }
 
 // ---- command handlers ---------------------------------------------------------------------------
+static void do_lcd(char *p, const rep_t *r)
+{
+    char *sub = tok(&p);
+    if (!sub || !strcmp(sub, "info")) {
+        char info[96];
+        lcd_info(info, sizeof(info));
+        replyf(r, "LCD:%s", info);
+    } else if (!strcmp(sub, "test")) {
+        replyf(r, "OK:lcd test - watch the screen: red, green, blue, white, black");
+        lcd_selftest();
+        replyf(r, "OK:lcd test done");
+    } else if (!strcmp(sub, "bl")) {
+        char *a = tok(&p);
+        int v;
+        if (!a || !to_int(a, &v) || (v != 0 && v != 1)) { reply_err(r, "usage: lcd bl 0|1 (raw level of the backlight pin)"); return; }
+        lcd_backlight_raw(v);
+        replyf(r, "OK:backlight pin = %d", v);
+    } else if (!strcmp(sub, "reinit")) {
+        lcd_reinit();
+        replyf(r, "OK:lcd re-initialised");
+    } else {
+        reply_err(r, "usage: lcd info | lcd test | lcd bl 0|1 | lcd reinit");
+    }
+}
+
 static void do_setpins(char *p, const rep_t *r)
 {
     char *kind = tok(&p);
@@ -380,9 +407,20 @@ static void execute(char *line, const rep_t *r)
     } else if (!strcmp(c, "status")) {
         send_status(r);
     } else if (!strcmp(c, "sd")) {
-        char info[64];
-        sdcard_info(info, sizeof(info));
-        replyf(r, "SD:%s", info);
+        char *a = tok(&p);
+        if (a && (!strcmp(a, "off") || !strcmp(a, "on"))) {
+            bool on = !strcmp(a, "on");
+            if (sdcard_set_enabled(on)) {
+                replyf(r, on ? "OK:TF slot enabled - reboot to mount it (GPIO 4/5 become TF pins again)"
+                             : "OK:TF slot disabled - reboot, then GPIO 4 and 5 can be used as servo/motor/joystick pins");
+            } else {
+                reply_err(r, "could not save the setting");
+            }
+        } else {
+            char info[64];
+            sdcard_info(info, sizeof(info));
+            replyf(r, "SD:%s", info);
+        }
     } else if (!strcmp(c, "sd_save")) {
         char m[96];
         if (sdcard_backup(m, sizeof(m))) replyf(r, "OK:%s", m); else reply_err(r, m);
@@ -396,6 +434,8 @@ static void execute(char *line, const rep_t *r)
         } else {
             reply_err(r, m);
         }
+    } else if (!strcmp(c, "lcd")) {
+        do_lcd(p, r);
     } else if (!strcmp(c, "getname")) {
         replyf(r, "BLENAME:%s", ble_link_get_name());
     } else if (!strcmp(c, "setname")) {

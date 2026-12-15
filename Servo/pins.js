@@ -6,19 +6,15 @@
 // ---------------------------------------------------------------------------
 
 const BUILTIN_PIN_INFO = {
-  ok: [0, 1, 2, 3, 10, 11, 18, 19, 20, 23],
+  ok: [0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 20, 23],
   adc: [0, 1, 2, 3],
   bad: [
-    { pins: "4", reason: "TF card chip select (on-board SD slot)" },
-    { pins: "5", reason: "TF card MISO (on-board SD slot)" },
-    { pins: "6", reason: "LCD MOSI + TF card MOSI (shared SPI)" },
-    { pins: "7", reason: "LCD SCLK + TF card SCLK (shared SPI)" },
-    { pins: "8", reason: "strapping pin + on-board WS2812 RGB LED" },
-    { pins: "9", reason: "strapping pin (BOOT button)" },
+    { pins: "4-5", reason: "TF card CS / MISO - send 'sd off' and reboot to free GPIO 4+5 (they are then ADC-capable too)" },
+    { pins: "6", reason: "LCD MOSI (on-board LCD)" },
+    { pins: "7", reason: "LCD SCLK (on-board LCD)" },
     { pins: "12-13", reason: "native USB D-/D+ (used for USB port)" },
     { pins: "14", reason: "LCD chip select" },
-    { pins: "15", reason: "LCD data/command + strapping pin" },
-    { pins: "16-17", reason: "UART0 TX/RX (serial console)" },
+    { pins: "15", reason: "LCD data/command" },
     { pins: "21", reason: "LCD reset" },
     { pins: "22", reason: "LCD backlight" },
     { pins: "24-30", reason: "internal SPI flash" }
@@ -28,6 +24,10 @@ const BUILTIN_PIN_INFO = {
     1: "ADC1 capable (analog joystick axis)",
     2: "ADC1 capable (analog joystick axis)",
     3: "ADC1 capable (analog joystick axis)",
+    8: "strapping pin + RGB LED: LED reacts, keep it low at reset",
+    9: "BOOT button: do not hold low at reset",
+    16: "free UART0 pin (console is on USB)",
+    17: "free UART0 pin (console is on USB)",
     18: "digital only (no ADC)",
     19: "digital only (no ADC)"
   }

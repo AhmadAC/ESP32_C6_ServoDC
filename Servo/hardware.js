@@ -322,7 +322,7 @@ async function saveAllHardwareConfig() {
     const p = pins[r];
     if (p < 0) continue;
     if (!isPinSafe(p)) { showToast(`GPIO ${p} is not allowed (${pinBlockReason(p)})`, "error"); return; }
-    if ((r === "vrx" || r === "vry") && !isPinAdc(p)) { showToast(`${r.toUpperCase()} needs an ADC pin (GPIO 0-3 on this board)`, "error"); return; }
+    if ((r === "vrx" || r === "vry") && !isPinAdc(p)) { showToast(`${r.toUpperCase()} needs an ADC pin (GPIO 0-3, or 4-5 after 'sd off')`, "error"); return; }
     if (seen[p]) { showToast(`GPIO ${p} is used twice (${seen[p].toUpperCase()} and ${r.toUpperCase()})`, "error"); return; }
     seen[p] = r;
   }

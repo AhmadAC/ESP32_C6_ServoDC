@@ -31,9 +31,29 @@ static const item_t ITEMS[] = {
 #define ITEM_COUNT (sizeof(ITEMS) / sizeof(ITEMS[0]))
 #define MAX_FILE 4096
 
+// Read once: the setting only takes effect at the next boot, so the pin map must not change while running.
+bool sdcard_enabled(void)
+{
+    static int s_en = -1;
+    if (s_en < 0) {
+        char v[4] = {0};
+        s_en = (store_get_str("sdoff", v, sizeof(v)) && v[0] == '1') ? 0 : 1;
+    }
+    return s_en == 1;
+}
+
+bool sdcard_set_enabled(bool on)
+{
+    return store_set_str("sdoff", on ? "0" : "1");
+}
+
 bool sdcard_init(void)
 {
     if (s_card) return true;
+    if (!sdcard_enabled()) {
+        ESP_LOGI(TAG, "TF slot disabled ('sd off') - GPIO 4 and 5 are free pins");
+        return false;
+    }
     if (board_spi_init() != ESP_OK) return false;
 
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
@@ -71,12 +91,14 @@ static double card_gb(void)
 
 void sdcard_info(char *out, size_t n)
 {
+    if (!sdcard_enabled()) { snprintf(out, n, "disabled (sd off)"); return; }
     if (!s_card) { snprintf(out, n, "no card"); return; }
     snprintf(out, n, "mounted %s %.1f GB", s_card->cid.name, card_gb());
 }
 
 void sdcard_short_info(char *out, size_t n)
 {
+    if (!sdcard_enabled()) { snprintf(out, n, "off (GPIO4/5 free)"); return; }
     if (!s_card) { snprintf(out, n, "no card"); return; }
     snprintf(out, n, "%.1f GB ok", card_gb());
 }

@@ -13,6 +13,11 @@ extern "C" {
 bool sdcard_init(void);
 bool sdcard_mounted(void);
 
+// The TF slot owns GPIO 4 (CS) and GPIO 5 (MISO). "sd off" (stored in flash, applied after a reboot) stops the
+// firmware from touching the slot, which makes GPIO 4 and 5 available as ordinary pins. "sd on" undoes it.
+bool sdcard_enabled(void);
+bool sdcard_set_enabled(bool on);
+
 void sdcard_info(char *out, size_t n);          // "mounted SD16G 14.8 GB" / "no card"
 void sdcard_short_info(char *out, size_t n);    // "14.8 GB" / "no card"   (fits the LCD)
 
